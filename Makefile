@@ -1,28 +1,54 @@
-DASM=LuaJIT/dynasm
+LUAJ := LuaJIT/src/luajit
+DASM := LuaJIT/dynasm
+OPTS ?= -O2 -g0 -s
 
-all: bench.bin ungz.bin
+.PHONY: clean veryclean distclean
+
+all: libungz.a ungz bencher ungz
+
+LuaJIT/src:
+	@echo "making $@"
+	git submodule update --init --recursive --jobs $(shell nproc)
+
+$(LUAJ): LuaJIT/src $(DASM)
+	@echo "making $@"
+	make -C LuaJIT -j
 
 clean:
-	rm pigz_s.h
-	rm pigz_o.s
-	rm *.o
-	rm *.bin
+	rm -f ungz_s.h ungz_o.s *.o
+	rm -f builder bencher bench.gz
 
-pigz_s.h: pigz.s
-	luajit $(DASM)/dynasm.lua -o pigz_s.h -F pigz.s
+veryclean: clean
+	make -C LuaJIT -j clean
 
-test.o: test.c test.h pigz.h
-	gcc -c -g -o test.o test.c
+distclean: veryclean
+	rm -f libungz.a ungz
 
-assembler.bin: assembler.c pigz_s.h test.o
-	gcc -o assembler.bin -g -I $(DASM) assembler.c test.o
+ungz_s.h: ungz.s $(LUAJ)
+	@echo "making $@"
+	$(LUAJ) $(DASM)/dynasm.lua -o ungz_s.h -F ungz.s
 
-pigz.o: assembler.bin
-	./assembler.bin >/dev/null
-	gcc -c -o pigz.o pigz_o.s
+test.o: test.c test.h ungz.h
+	@echo "making $@"
+	gcc $(OPTS) -c -o $@ test.c
 
-ungz.bin: pigz.o pigz.h ungz.c
-	gcc -o ungz.bin -O2 ungz.c pigz.o
+builder: builder.c ungz_s.h test.o
+	@echo "making $@"
+	gcc $(OPTS) -o $@ -I$(DASM) builder.c test.o
 
-bench.bin: pigz.o pigz.h bench.c
-	gcc -o bench.bin -O2 bench.c pigz.o
+ungz.o: builder
+	@echo "making $@"
+	./builder >/dev/null
+	gcc $(OPTS) -c -o $@ ungz_o.s
+
+libungz.a: ungz.o
+	@echo "making $@"
+	ar rcs $@ ungz.o
+
+bencher: ungz.h bench.c ungz.o
+	@echo "making $@"
+	gcc $(OPTS) -o $@ bench.c ungz.o
+	
+ungz: ungz.h ungz.c ungz.o
+	@echo "making $@"
+	gcc $(OPTS) -o $@ ungz.c ungz.o
